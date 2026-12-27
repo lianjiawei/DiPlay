@@ -44,6 +44,7 @@ class WiredUsbRecoveryTest {
     private val sessionCallbacks = mutableListOf<(IphoneUsbHost.Iap2SessionResult) -> Unit>()
     private val statuses = mutableListOf<CarPlayStatus>()
     private val timingLines = mutableListOf<String>()
+    private val bindingEvents = mutableListOf<String>()
     private val controllers = mutableListOf<CarPlayController>()
     private val host = mock(IphoneUsbHost::class.java) { call ->
         when (call.method.name) {
@@ -373,6 +374,26 @@ class WiredUsbRecoveryTest {
         assertEquals(before, statuses)
     }
 
+    @Test fun bindingOverlapsUsbMuxAndIsReleasedOnAnEarlyHandshakeFailure() {
+        val c = controller()
+        val session = mock(Iap2UsbSession::class.java) { call ->
+            if (call.method.name == "write") {
+                bindingEvents += "USBMUX"
+                throw java.io.IOException("USB disconnected")
+            }
+            Answers.RETURNS_DEFAULTS.answer(call)
+        }
+        val ncm = mock(NcmUsbBridge::class.java)
+        c.javaClass.getDeclaredMethod("runStack", Iap2UsbSession::class.java, NcmUsbBridge::class.java)
+            .apply { isAccessible = true }.invoke(c, session, ncm)
+        assertEquals(listOf("bind", "USBMUX", "unbind"), bindingEvents)
+        assertFalse(timingLines.any { it.contains("stage=NETWORK_ATTACH") })
+        verify(session).close()
+        verify(ncm).close()
+        c.close()
+        assertEquals(1, bindingEvents.count { it == "unbind" })
+    }
+
     @Test fun closingBetweenOpeningNcmAndStartingTheStackReleasesBothUsbConnections() {
         val c = controller()
         c.close()
@@ -383,6 +404,7 @@ class WiredUsbRecoveryTest {
             .apply { isAccessible = true }.invoke(c, session, ncm)
         verify(session).close()
         verify(ncm).close()
+        assertTrue(bindingEvents.isEmpty())
     }
 
     private fun device(name: String, id: Int): UsbDevice = mock(UsbDevice::class.java).also {
@@ -395,7 +417,11 @@ class WiredUsbRecoveryTest {
     private fun controller(timingSink: (String) -> Unit = timingLines::add): CarPlayController {
         val context = object : ContextWrapper(RuntimeEnvironment.getApplication()) {
             override fun getApplicationContext(): Context = this
-            override fun bindService(service: Intent, conn: ServiceConnection, flags: Int) = false
+            override fun bindService(service: Intent, conn: ServiceConnection, flags: Int): Boolean {
+                bindingEvents += "bind"
+                return true
+            }
+            override fun unbindService(conn: ServiceConnection) { bindingEvents += "unbind" }
         }
         return CarPlayController(context,
             CarPlayRuntimeConfig(mfiTarget = MfiTarget.LOCAL, transport = CarPlayTransport.WIRED,
