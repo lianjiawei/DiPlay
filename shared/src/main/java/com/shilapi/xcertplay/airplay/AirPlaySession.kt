@@ -27,6 +27,9 @@ data class AirPlayDeviceInfo(
 interface AirPlaySessionListener {
     /** Legacy consumers retain traces; a redacting recorder can skip their construction entirely. */
     val protocolTraceEnabled: Boolean get() = true
+    /** Latest effective mode for initial event-channel setup; getter must be thread-safe.
+     * Null preserves the existing behavior of listeners that only send runtime updates. */
+    val currentNightMode: Boolean? get() = null
     fun onTcpAccepted(event: AirPlayTcpAccepted) {}
     fun onSessionActive(session: AirPlaySession) {}
     fun onSessionEnded(session: AirPlaySession) {}
@@ -861,6 +864,7 @@ class AirPlaySession(
     private fun acceptEvent(server: ServerSocket) {
         try {
             val socket = server.accept()
+            if (closed.get()) { safeClose(socket); return }
             socket.setSoLinger(true, 0)
             // Avoid Nagle coalescing on this interactive event connection: small HID/event writes
             // need not wait for earlier unacknowledged data.
@@ -886,10 +890,20 @@ class AirPlaySession(
                 "Events-Read-Encryption-Key".asciiBytes(),
                 32,
             )
-            eventCipher = ControlCipher(readKey, writeKey)
             synchronized(eventWriteLock) {
-                sendPendingNightModeLocked()
+                if (closed.get()) { safeClose(socket); return }
+                // Seed appearance before RECORD activates the main UI. Post-frame repeats did
+                // not refresh Amap's initial Dashboard preview in the Lincoln vehicle test.
+                // An explicit update queued during SETUP takes precedence over this initial read.
+                if (pendingNightMode == null) pendingNightMode = runCatching { listener.currentNightMode }.getOrNull()
+                eventCipher = ControlCipher(readKey, writeKey)
+                val initialNight = pendingNightMode
+                val sent = sendPendingNightModeLocked()
+                if (initialNight != null) debugLog(
+                    "THEME_DIAGNOSTIC send source=event-ready applied=${if (initialNight) "dark" else "light"} commandWritten=$sent",
+                )
             }
+            if (closed.get()) return
             val videoDelivery = videoPlaybackAvailability.setEventReady(true)
             debugLog("airplay video event ready availability=$videoDelivery")
             reapplyClusterContent()

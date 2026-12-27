@@ -669,7 +669,7 @@ open class CarPlayHostActivity : ComponentActivity() {
         createConfigurationContext(Configuration(resources.configuration).apply { setLocale(Locale.ENGLISH) })
             .resources
     }
-    private var darkMode = false
+    @Volatile private var darkMode = false
     private val appNight = true
     private var hostAppearanceResumed = false
     private var callPopupSessionReady = false
@@ -698,12 +698,14 @@ open class CarPlayHostActivity : ComponentActivity() {
         )
     }
     private val themeDiagnostics = ThemeModeDiagnostics()
+    @Volatile private var themeCommandToken = Any()
+    @Volatile private var themeHostDestroyed = false
     private var lastConfiguration: Configuration? = null
     private var activeAirPlaySession: AirPlaySession? = null
     private val activeScreenStreamTypes = mutableSetOf<Int>()
     private var handshakeResetInProgress = false
     private var startAfterHandshakeReset = false
-    private var restartGeneration = 0
+    @Volatile private var restartGeneration = 0
     private var reconnectScheduled = false
     // How often the current controller reached its control loop, and whether a loss came after the
     // last time. A retry scheduled before the count went up leaves the attempt alone only while it is
@@ -1978,6 +1980,8 @@ open class CarPlayHostActivity : ComponentActivity() {
 
     override fun onDestroy() {
         if ((unifiedHome && !hostInitialized) || legacyForwardOnly) { super.onDestroy(); return }
+        themeHostDestroyed = true
+        invalidateThemeCommands()
         dropHeldTouch()
         mainHandler.removeCallbacks(connectionVisualTick)
         framePresentation?.finish()
@@ -5430,13 +5434,20 @@ open class CarPlayHostActivity : ComponentActivity() {
         object : AirPlaySessionListener {
             // DiagnosticRedactor rejects every TRACE payload. Do not encode it just to discard it.
             override val protocolTraceEnabled = false
+            // Read on the event thread before RECORD/main video, not at controller construction:
+            // USB setup may take time while the driver or ambient sensor changes the mode.
+            override val currentNightMode: Boolean?
+                get() = darkMode.takeIf {
+                    controllerGeneration == restartGeneration && !shuttingDown.get() && !themeHostDestroyed
+                }
             private val diagnosticLog = sessionLog
 
             override fun onSessionActive(session: AirPlaySession) {
                 runOnUiThread {
-                    if (controllerGeneration != restartGeneration) {
+                    if (controllerGeneration != restartGeneration || shuttingDown.get() || isDestroyed) {
                         return@runOnUiThread
                     }
+                    if (activeAirPlaySession !== session) invalidateThemeCommands()
                     activeAirPlaySession = session
                     CarPlayBackgroundSession.active = true
                     showConnectionHelp(null)
@@ -5482,6 +5493,7 @@ open class CarPlayHostActivity : ComponentActivity() {
                         return@runOnUiThread
                     }
                     if (controllerGeneration != restartGeneration || startupRetryStopped) return@runOnUiThread
+                    invalidateThemeCommands()
                     startupRetryBudget.disconnected()
                     activeAirPlaySession = null
                     CarPlayBackgroundSession.active = false
@@ -5502,6 +5514,7 @@ open class CarPlayHostActivity : ComponentActivity() {
             override fun onTransportError(message: String) {
                 runOnUiThread {
                     if (controllerGeneration != restartGeneration || startupRetryStopped) return@runOnUiThread
+                    invalidateThemeCommands()
                     callPopupSessionReady = false
                     updateCallPopupGuard()
                     startupRetryBudget.disconnected()
@@ -5857,17 +5870,22 @@ open class CarPlayHostActivity : ComponentActivity() {
     }
 
     private fun syncAirPlayDarkMode(source: ThemeModeDiagnostics.Source) {
+        if (shuttingDown.get() || handshakeResetInProgress || isDestroyed) return
         val session = activeAirPlaySession
         val night = darkMode
         if (session == null) {
             appendLog("THEME_DIAGNOSTIC request source=${source.label} applied=${if (night) "dark" else "light"} sessionActive=false")
             return
         }
+        // Discard queued commands superseded by a new mode or a retired session.
+        val token = Any().also { themeCommandToken = it }
+        val diagnosticLog = sessionLog
         airPlayCommandExecutor.execute {
+            if (themeCommandToken !== token) return@execute
             try {
                 val sent = session.setNightMode(night)
                 // A successful write does not prove the iPhone changed its appearance.
-                appendLog(
+                AsyncDiagnosticLog.append(diagnosticLog,
                     "THEME_DIAGNOSTIC send source=${source.label} applied=${if (night) "dark" else "light"} commandWritten=$sent",
                 )
                 Log.i(
@@ -5878,10 +5896,14 @@ open class CarPlayHostActivity : ComponentActivity() {
                 val failureClass = error.javaClass.simpleName.take(64)
                     .filter { it.isLetterOrDigit() || it == '_' || it == '$' }
                     .ifEmpty { "unknown" }
-                appendLog("THEME_DIAGNOSTIC send source=${source.label} failureClass=$failureClass")
+                AsyncDiagnosticLog.append(diagnosticLog, "THEME_DIAGNOSTIC send source=${source.label} failureClass=$failureClass")
                 Log.w(TAG, "Could not send AirPlay dark mode update", error)
             }
         }
+    }
+
+    private fun invalidateThemeCommands() {
+        themeCommandToken = Any()
     }
 
     private fun audioCaptureDirectory(): File? {
@@ -6430,6 +6452,7 @@ open class CarPlayHostActivity : ComponentActivity() {
         setConnectionStage(reason)
         Log.i(TAG, "$reason; rebuilding stack at ${size.width}x${size.height}")
         val generation = ++restartGeneration
+        invalidateThemeCommands()
         wiredStartupTiming?.mark(WiredStartupTiming.Stage.RESTARTED)
         wiredStartupTiming = null
         updateDebugOverlays()
@@ -6672,6 +6695,7 @@ open class CarPlayHostActivity : ComponentActivity() {
 
     private fun shutdown(terminateProcess: Boolean, reason: String, completion: () -> Unit = {}) {
         if (!shuttingDown.compareAndSet(false, true)) { completion(); return }
+        invalidateThemeCommands()
         wiredStartupTiming?.mark(WiredStartupTiming.Stage.CANCELLED)
         wiredStartupTiming = null
         unifiedConnectionRequested = false

@@ -325,6 +325,7 @@ class CarPlayController(
 
     private val sessionListener = object : AirPlaySessionListener {
         override val protocolTraceEnabled: Boolean get() = uiListener?.protocolTraceEnabled == true
+        override val currentNightMode: Boolean? get() = if (closed) null else uiListener?.currentNightMode
         override fun onTcpAccepted(event: AirPlayTcpAccepted) {
             wiredTiming?.mark(WiredStartupTiming.Stage.AIRPLAY_TCP_ACCEPTED)
         }
@@ -1713,6 +1714,8 @@ class CarPlayController(
     private fun wirelessSessionListener(generation: Int, watchdog: FirstTcpWatchdog): AirPlaySessionListener =
         object : AirPlaySessionListener by sessionListener {
             private var reportedFrameSession: AirPlaySession? = null
+            override val currentNightMode: Boolean?
+                get() = if (isStaleWirelessRun(generation)) null else sessionListener.currentNightMode
 
             override fun onTcpAccepted(event: AirPlayTcpAccepted) {
                 if (isStaleWirelessRun(generation)) return
