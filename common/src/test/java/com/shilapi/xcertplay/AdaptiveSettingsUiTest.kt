@@ -10,6 +10,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Rect
 import android.os.Looper
+import android.provider.Settings
 import android.view.Surface
 import android.view.View
 import android.view.ViewGroup
@@ -1135,6 +1136,67 @@ class AdaptiveSettingsUiTest {
             CarPlayBackgroundSession.clear()
             PendingReconnect.clear()
         }
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h600dp-port-xhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun usbAutoConfirmCompactLargeText() = usbAutoConfirmUi("compact")
+
+    @Test @Config(qualifiers = "zh-rCN-w960dp-h540dp-land-xhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun usbAutoConfirmLincolnLargeText() = usbAutoConfirmUi("lincoln")
+
+    private fun usbAutoConfirmUi(profile: String) {
+        RuntimeEnvironment.setFontScale(1.3f)
+        val resolver = context.contentResolver
+        Settings.Secure.putInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0)
+        val screen = openSettings(AppLocale.SIMPLIFIED_CHINESE)
+        ReflectionHelpers.setField(screen, "settingsCategory", SettingsCategory.CONNECTION)
+        fun renderSettings() {
+            ReflectionHelpers.callInstanceMethod<Unit>(screen, "render")
+            layoutRoot(screen)
+        }
+        fun control() = descendants(screen.window.decorView).filterIsInstance<Switch>()
+            .single { it.contentDescription == screen.getString(R.string.usb_auto_confirm_title) }
+        fun text(id: Int) = texts(screen).firstOrNull { it.text == screen.getString(id) }
+        fun capture(state: String) {
+            val row = requireNotNull(text(R.string.usb_auto_confirm_title)).parent.parent as View
+            val card = row.parent as View
+            val bitmap = Bitmap.createBitmap(card.width, card.height, Bitmap.Config.ARGB_8888)
+            try {
+                card.draw(Canvas(bitmap))
+                val file = Paths.get("build/reports/usb-auto-confirm/$profile-$state.png")
+                Files.createDirectories(file.parent)
+                Files.newOutputStream(file).use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            } finally { bitmap.recycle() }
+        }
+        renderSettings()
+        assertTrue(control().isChecked)
+        assertNull(text(R.string.usb_auto_confirm_active_hint))
+        val pending = requireNotNull(text(R.string.usb_auto_confirm_pending))
+        capture("pending")
+        pending.performClick()
+        assertEquals(Settings.ACTION_ACCESSIBILITY_SETTINGS, shadowOf(screen).nextStartedActivity.action)
+        control().isChecked = false
+        assertFalse(DiPlayPreferences.autoConfirmUsb(context))
+        Settings.Secure.putString(resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+            "${context.packageName}/${UsbAutoConfirmService::class.java.name}")
+        Settings.Secure.putInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
+        renderSettings()
+        assertFalse(control().isChecked)
+        assertNull(text(R.string.usb_auto_confirm_active_hint))
+        assertNull(text(R.string.usb_auto_confirm_pending))
+        control().isChecked = true
+        renderSettings()
+        assertTrue(control().isChecked)
+        assertEquals(1, requireNotNull(text(R.string.usb_auto_confirm_active_hint)).lineCount)
+        assertNull(text(R.string.usb_auto_confirm_pending))
+        capture("active")
+        Settings.Secure.putInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0)
+        renderSettings()
+        assertTrue(control().isChecked)
+        assertTrue(text(R.string.usb_auto_confirm_pending) != null)
+        assertNull(text(R.string.usb_auto_confirm_active_hint))
     }
 
     @Test fun usbChargingIsSavedForTheNextWiredConnectionWithoutDroppingTheSession() {

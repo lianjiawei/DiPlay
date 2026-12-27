@@ -84,6 +84,12 @@ internal object DiPlayPreferences {
     }
     fun autoConnectWireless(context: Context) =
         defaultConnectionMode(context).wireless(AirPlayPersistence.loadWirelessEnabled(context))
+    // User preference only. Android may still require the accessibility service to be enabled.
+    fun autoConfirmUsb(context: Context) = prefs(context).getBoolean("auto_confirm_usb", true)
+    fun saveAutoConfirmUsb(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("auto_confirm_usb", enabled).apply()
+    }
+
     fun autoConnect(context: Context) = prefs(context).getBoolean("auto_connect", true)
     fun saveAutoConnect(context: Context, value: Boolean) {
         prefs(context).edit().putBoolean("auto_connect", value).apply()

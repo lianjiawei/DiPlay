@@ -2,6 +2,7 @@ package com.shilapi.xcertplay
 
 import android.content.Context
 import android.provider.Settings
+import android.view.accessibility.AccessibilityNodeInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -13,7 +14,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [29])
+@Config(sdk = [29], qualifiers = "en")
 class UsbAutoConfirmServiceTest {
 
     private lateinit var context: Context
@@ -21,6 +22,7 @@ class UsbAutoConfirmServiceTest {
     @Before
     fun setUp() {
         context = RuntimeEnvironment.getApplication()
+        context.getSharedPreferences("diplay", Context.MODE_PRIVATE).edit().remove("auto_confirm_usb").commit()
     }
 
     @Test
@@ -64,6 +66,9 @@ class UsbAutoConfirmServiceTest {
     }
 
     @Test fun otherSystemDialogsNamingDiPlayAreLeftAlone() {
+        assertFalse(UsbAutoConfirmService.isTargetPrompt("Allow USB debugging for DiPlay?", "DiPlay"))
+        assertFalse(UsbAutoConfirmService.isTargetPrompt("要允许 DiPlay 进行 USB 调试吗？", "DiPlay"))
+        assertFalse(UsbAutoConfirmService.isTargetPrompt("Start screen sharing with DiPlay on iPhone?", "DiPlay"))
         assertFalse(UsbAutoConfirmService.isTargetPrompt("Start recording or casting with DiPlay?", "DiPlay"))
         assertFalse(UsbAutoConfirmService.isTargetPrompt(
             "DiPlay will have access to all of the information that is visible on your screen", "DiPlay",
@@ -100,6 +105,55 @@ class UsbAutoConfirmServiceTest {
         )
     }
 
+    @Test fun optedOutServiceDoesNotTouchTheUsbDialog() {
+        DiPlayPreferences.saveAutoConfirmUsb(context, false)
+        assertTrue(actions("android:id/alwaysUse").isEmpty())
+    }
+
+    @Test fun defaultOptionIsSelectedBeforeConfirmingAndNeverToggledOff() {
+        assertTrue(DiPlayPreferences.autoConfirmUsb(context))
+        for (id in listOf("android:id/alwaysUse", "com.android.systemui:id/alwaysUse", "com.android.systemui:id/always_use")) {
+            assertEquals(listOf("default", "confirm"), actions(id))
+            assertEquals(listOf("confirm"), actions(id, checked = true))
+        }
+        assertEquals(listOf("confirm"), actions("android:id/alwaysUse", enabled = false))
+        assertEquals(listOf("confirm"), actions("android:id/otherControl"))
+    }
+
+    private fun actions(id: String, checked: Boolean = false, enabled: Boolean = true): List<String> {
+        val service = org.mockito.Mockito.spy(org.robolectric.Robolectric.buildService(UsbAutoConfirmService::class.java).create().get())
+        val actions = mutableListOf<String>()
+        fun node() = org.mockito.Mockito.mock(AccessibilityNodeInfo::class.java)
+        val root = node()
+        val checkbox = node()
+        val positive = node()
+        val event = org.mockito.Mockito.mock(android.view.accessibility.AccessibilityEvent::class.java)
+        val pkg = "com.android.systemui"
+        val label = service.applicationInfo.loadLabel(service.packageManager)
+        org.mockito.Mockito.doReturn(root).`when`(service).rootInActiveWindow
+        org.mockito.Mockito.`when`(root.windowId).thenReturn(32)
+        org.mockito.Mockito.`when`(root.packageName).thenReturn(pkg)
+        org.mockito.Mockito.`when`(root.text).thenReturn("Allow $label to access iPhone?")
+        org.mockito.Mockito.`when`(root.childCount).thenReturn(2)
+        org.mockito.Mockito.`when`(root.getChild(0)).thenReturn(positive)
+        org.mockito.Mockito.`when`(root.getChild(1)).thenReturn(checkbox)
+        org.mockito.Mockito.`when`(checkbox.isCheckable).thenReturn(true)
+        org.mockito.Mockito.`when`(checkbox.isChecked).thenReturn(checked)
+        org.mockito.Mockito.`when`(checkbox.isEnabled).thenReturn(enabled)
+        org.mockito.Mockito.`when`(checkbox.viewIdResourceName).thenReturn(id)
+        org.mockito.Mockito.`when`(positive.isEnabled).thenReturn(true)
+        org.mockito.Mockito.`when`(positive.isClickable).thenReturn(true)
+        org.mockito.Mockito.`when`(positive.viewIdResourceName).thenReturn("android:id/button1")
+        org.mockito.Mockito.`when`(checkbox.performAction(AccessibilityNodeInfo.ACTION_CLICK)).thenAnswer { actions.add("default") }
+        org.mockito.Mockito.`when`(positive.performAction(AccessibilityNodeInfo.ACTION_CLICK)).thenAnswer { actions.add("confirm") }
+        org.mockito.Mockito.`when`(event.eventType).thenReturn(android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
+        org.mockito.Mockito.`when`(event.packageName).thenReturn(pkg)
+        org.mockito.Mockito.`when`(event.className).thenReturn("android.app.Dialog")
+        org.mockito.Mockito.`when`(event.windowId).thenReturn(32)
+        service.onAccessibilityEvent(event)
+        return actions
+    }
+
     @Test fun systemUsbPromptClicksOnlyWhenTheNamedAppMatches() {
         val service = org.mockito.Mockito.spy(org.robolectric.Robolectric.buildService(UsbAutoConfirmService::class.java).create().get())
         val root = org.mockito.Mockito.mock(android.view.accessibility.AccessibilityNodeInfo::class.java)
@@ -126,6 +180,14 @@ class UsbAutoConfirmServiceTest {
             org.mockito.Mockito.`when`(root.text).thenReturn("Allow $label to access this USB device?")
             service.onAccessibilityEvent(event)
             org.mockito.Mockito.verify(button).performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
+            service.onAccessibilityEvent(event)
+            org.mockito.Mockito.verify(button).performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
+            // Re-enumeration can prompt for a second USB node immediately after the first.
+            org.mockito.Mockito.`when`(event.windowId).thenReturn(43)
+            org.mockito.Mockito.`when`(root.windowId).thenReturn(43)
+            service.onAccessibilityEvent(event)
+            org.mockito.Mockito.verify(button, org.mockito.Mockito.times(2))
+                .performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
         } finally {
             event.recycle()
         }

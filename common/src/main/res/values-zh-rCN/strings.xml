@@ -136,7 +136,8 @@
     <string name="settings_background_start_description">开机先不显示首页，开始连接时再打开。下次车机启动时生效。</string>
     <string name="automatic_cluster_map_setup">自动仪表盘地图设置</string>
     <string name="automatic_connection">自动连接</string>
-    <string name="usb_auto_confirm_title">自动确认 USB 权限</string>
+    <string name="usb_auto_confirm_title">USB 自动确认</string>
+    <string name="usb_auto_confirm_pending">需开启无障碍服务</string>
     <string name="usb_auto_confirm_subtitle">有线连接 iPhone 时自动确认系统 USB 权限弹窗（需要无障碍服务）</string>
     <string name="usb_auto_confirm_desc">在出现 CarPlay USB 权限弹窗时自动勾选默认并点击确定</string>
     <string name="automatic_map_enabled_open_the_cluster_map_card_or_select">自动地图已启用。打开仪表盘地图卡片或选择“地图主题”。</string>
@@ -609,8 +610,8 @@
     <string name="launcher_map_sharing">与其他启动器共享实时地图</string>
     <string name="launcher_map_sharing_description">支持 Lincoln 的启动器可以在自己的主屏幕中显示实时仪表盘地图。默认关闭，因为开启后车机上的任何应用都可以请求该地图。详见 docs/LAUNCHER_INTEGRATION.md。</string>
     <string name="usb_auto_confirm_status_on">USB 弹窗自动确认：已开启</string>
-    <string name="usb_auto_confirm_dialog_msg">开启自动确认需要无障碍服务支持。比亚迪车机通常无法直接从系统设置中开启。\n\n此次设置还会为桌面地图申请使用情况访问权限和悬浮窗权限，并保留现有无障碍服务。\n\n是否通过车机本地 ADB 申请这三项权限？</string>
-    <string name="usb_auto_confirm_active_hint">✓ 无障碍服务已激活（连接 iPhone 时将自动确认）</string>
+    <string name="usb_auto_confirm_dialog_msg">无法打开车机的无障碍设置。USB 自动确认需要启用无障碍服务。\n\n备用方式会通过本地 ADB 开启该服务，并为桌面地图申请使用情况访问和悬浮窗权限。现有无障碍服务将保留。\n\n是否申请这三项权限？</string>
+    <string name="usb_auto_confirm_active_hint">已就绪，插线时自动确认</string>
     <string name="btn_auto_apply_permissions">设置 USB 与地图权限</string>
     <string name="btn_permissions_ready">USB、使用情况与悬浮窗权限已验证 ✓</string>
     <string name="auto_grant_title">正在通过车载 ADB 自动配置权限...</string>

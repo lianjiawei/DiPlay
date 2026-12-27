@@ -2077,30 +2077,27 @@ class DiPlayActivity : CarPlayHostActivity() {
                     } else if (DiPlayPreferences.phoneAddress(this) == null) choosePhone()
                 }
             }.also { control -> (control.parent as View).alpha = if (backgroundStartAvailable) 1f else 0.5f }
-            val autoConfirmActive = UsbPermissionSetup.Permission.ACCESSIBILITY.granted(this)
+            val autoConfirmRequested = DiPlayPreferences.autoConfirmUsb(this)
+            val accessibilityGranted = UsbPermissionSetup.Permission.ACCESSIBILITY.granted(this)
             toggle(
                 card,
                 brandString(R.string.usb_auto_confirm_title),
                 brandString(R.string.usb_auto_confirm_subtitle),
-                autoConfirmActive,
+                autoConfirmRequested,
             ) { enabled ->
-                if (enabled) promptEnableUsbAutoConfirm()
-                else {
-                    if (!UsbAutoConfirmService.openSettings(this)) toast(brandString(R.string.wheel_keys_no_settings))
-                    render()
-                }
+                DiPlayPreferences.saveAutoConfirmUsb(this, enabled)
+                render()
+                if (enabled && !UsbPermissionSetup.Permission.ACCESSIBILITY.granted(this)) openUsbAutoConfirmSettings()
             }
-            if (!autoConfirmActive) {
-                card.addView(
-                    button(
-                        brandString(R.string.btn_auto_apply_permissions),
-                        true,
-                    ) {
-                        autoApplyPermissions()
-                    },
-                    matchButton(8, 54),
-                )
-            } else {
+            if (autoConfirmRequested && !accessibilityGranted) {
+                card.addView(destinationRow(brandString(R.string.usb_auto_confirm_pending),
+                    brandString(R.string.usb_auto_confirm_subtitle), R.drawable.ic_dp_automation) {
+                    openUsbAutoConfirmSettings()
+                }, matchButton(0, FidelitySettingsMetrics.SETTING_ROW_DP))
+                card.addView(button(brandString(R.string.btn_auto_apply_permissions), true) {
+                    autoApplyPermissions()
+                }, matchButton(SETTINGS_BLOCK_GAP_DP, FidelitySettingsMetrics.SETTING_ROW_DP))
+            } else if (autoConfirmRequested) {
                 card.addView(label(brandString(R.string.usb_auto_confirm_active_hint), 14, READY).apply {
                     setPadding(0, dp(4), 0, dp(8))
                 })
@@ -4932,21 +4929,17 @@ class DiPlayActivity : CarPlayHostActivity() {
         dialog.show()
     }
 
-    private fun promptEnableUsbAutoConfirm() {
+    private fun openUsbAutoConfirmSettings() {
         if (UsbPermissionSetup.Permission.ACCESSIBILITY.granted(this)) {
             toast(brandString(R.string.usb_auto_confirm_status_on))
             return
         }
+        if (UsbAutoConfirmService.openSettings(this)) return
         appDialogBuilder()
             .setTitle(brandString(R.string.usb_auto_confirm_title))
             .setMessage(brandString(R.string.usb_auto_confirm_dialog_msg))
             .setPositiveButton(brandString(R.string.dialog_auto_permissions)) { _, _ ->
                 autoApplyPermissions()
-            }
-            .setNeutralButton(brandString(R.string.dialog_open_accessibility)) { _, _ ->
-                if (!UsbAutoConfirmService.openSettings(this)) {
-                    toast(brandString(R.string.wheel_keys_no_settings))
-                }
             }
             .setNegativeButton(brandString(R.string.cancel)) { _, _ ->
                 render()
@@ -5013,7 +5006,7 @@ class DiPlayActivity : CarPlayHostActivity() {
         val body = column().apply { setPadding(dp(20), dp(10), dp(20), dp(10)) }
         body.addView(label(reason, 15, MUTED).apply { setPadding(0, 0, 0, dp(12)) })
 
-        val autoConfirmOn = UsbPermissionSetup.Permission.ACCESSIBILITY.granted(this)
+        val autoConfirmOn = DiPlayPreferences.autoConfirmUsb(this) && UsbPermissionSetup.Permission.ACCESSIBILITY.granted(this)
         body.addView(button(if (autoConfirmOn) brandString(R.string.usb_auto_confirm_status_on) else brandString(R.string.btn_open_accessibility_setting), false) {
             if (!UsbAutoConfirmService.openSettings(this)) toast(brandString(R.string.wheel_keys_no_settings))
         }, matchButton(0, 56))

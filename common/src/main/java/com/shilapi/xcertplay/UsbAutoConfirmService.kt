@@ -18,6 +18,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 class UsbAutoConfirmService : AccessibilityService() {
 
     private var lastClickTime = -DEBOUNCE_MILLIS
+    private var lastConfirmedWindowId: Int? = null
     private var usbWindowId: Int? = null
     private var ignoredWindowId: Int? = null
 
@@ -31,8 +32,13 @@ class UsbAutoConfirmService : AccessibilityService() {
             } else null
         }
         if (usbWindowId != event.windowId) return
+        if (!DiPlayPreferences.autoConfirmUsb(this)) {
+            usbWindowId = null
+            return
+        }
         val now = SystemClock.uptimeMillis()
-        if (now - lastClickTime < DEBOUNCE_MILLIS) return
+        // The iPhone can re-enumerate and open a new prompt within a single debounce interval.
+        if (lastConfirmedWindowId == event.windowId && now - lastClickTime < DEBOUNCE_MILLIS) return
         val root = runCatching { rootInActiveWindow }.getOrNull() ?: return
         try {
             if (root.windowId != usbWindowId || root.packageName?.toString() !in SYSTEM_PACKAGES) return
@@ -53,7 +59,7 @@ class UsbAutoConfirmService : AccessibilityService() {
             // Only the system USB dialog's optional default checkbox may be changed.
             visit(root) { node ->
                 node.isCheckable && !node.isChecked && node.isEnabled &&
-                    node.viewIdResourceName == "android:id/alwaysUse" &&
+                    node.viewIdResourceName in DEFAULT_CHECKBOX_IDS &&
                     node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
             }
             val confirmed = visit(root) { node ->
@@ -63,6 +69,7 @@ class UsbAutoConfirmService : AccessibilityService() {
                     node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
             }
             if (confirmed) {
+                lastConfirmedWindowId = event.windowId
                 lastClickTime = now
                 Log.i(TAG, "Successfully auto-confirmed DiPlay USB permission dialog")
             }
@@ -72,7 +79,10 @@ class UsbAutoConfirmService : AccessibilityService() {
         }
     }
 
-    override fun onInterrupt() { usbWindowId = null }
+    override fun onInterrupt() {
+        usbWindowId = null
+        lastConfirmedWindowId = null
+    }
 
     private fun visit(node: AccessibilityNodeInfo, depth: Int = 0, action: (AccessibilityNodeInfo) -> Boolean): Boolean {
         if (depth > 32) return false
@@ -105,8 +115,17 @@ class UsbAutoConfirmService : AccessibilityService() {
          * consent, report the same name, so [isTargetPrompt] must also find a USB device.
          */
         private const val ALERT_ACTIVITY_CLASS = "android.app.Dialog"
+        private val DEFAULT_CHECKBOX_IDS = setOf(
+            "android:id/alwaysUse",
+            "com.android.systemui:id/alwaysUse",
+            "com.android.systemui:id/always_use",
+        )
         private val CONFIRM_LABELS = setOf("确定", "允许", "OK", "Allow", "Confirm")
         private val USB_DEVICE_WORDS = Regex("USB|iPhone|iPad", RegexOption.IGNORE_CASE)
+        private val OTHER_PERMISSION = Regex(
+            "USB\\s*(?:debugging|调试)|ADB|screen (?:capture|recording|sharing)|录制屏幕|投放内容",
+            RegexOption.IGNORE_CASE,
+        )
 
         internal fun isSystemUsbWindow(pkg: String?, className: String?): Boolean =
             pkg in SYSTEM_PACKAGES && (className in USB_ACTIVITIES || className == ALERT_ACTIVITY_CLASS)
@@ -119,6 +138,7 @@ class UsbAutoConfirmService : AccessibilityService() {
          */
         internal fun isTargetPrompt(text: String, appLabel: String): Boolean =
             appLabel.isNotBlank() &&
+                !OTHER_PERMISSION.containsMatchIn(text) &&
                 Regex("(?<![A-Za-z0-9_])${Regex.escape(appLabel)}(?![A-Za-z0-9_])", RegexOption.IGNORE_CASE)
                     .containsMatchIn(text) &&
                 USB_DEVICE_WORDS.containsMatchIn(text)
