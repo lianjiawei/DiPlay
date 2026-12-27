@@ -332,6 +332,7 @@ class CarPlayController(
         override fun onSessionActive(session: AirPlaySession) {
             wiredTiming?.mark(WiredStartupTiming.Stage.AIRPLAY_ACTIVE)
             wiredSessionActive = true
+            if (config.transport == CarPlayTransport.WIRED) csm?.finishWiredStartup()
             wiredStartWatchdog?.sessionActive()
             val replacement = activeSession !== session
             if (replacement) {

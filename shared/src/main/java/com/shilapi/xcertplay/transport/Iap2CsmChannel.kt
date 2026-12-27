@@ -26,6 +26,8 @@ class Iap2CsmChannel private constructor(
     private var closed = false
     private var terminalFailure: Throwable? = null
 
+    internal fun finishWiredStartup() = link.finishWiredStartup()
+
     /** True once this channel is closed or has recorded a terminal transport failure. */
     val isClosed: Boolean
         get() = synchronized(stateLock) {

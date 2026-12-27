@@ -21,6 +21,7 @@ class Iap2LinkChannel private constructor(
     private val linkConfig: Iap2LinkConfig,
     private val initiateNegotiation: Boolean,
     private val onArtwork: (Iap2ArtworkTransfer) -> Unit,
+    @Volatile private var wiredStartup: Boolean = false,
 ) : AutoCloseable {
     private data class Command(val sessionId: Int, val payload: ByteArray)
 
@@ -40,6 +41,10 @@ class Iap2LinkChannel private constructor(
 
     private val worker = Thread(::runPump, "xcertplay-iap2-link").apply {
         isDaemon = true
+    }
+
+    internal fun finishWiredStartup() {
+        wiredStartup = false
     }
 
     /** Waits until session 10 is writable; returns false on timeout or clean close, and throws on failure. */
@@ -145,7 +150,8 @@ class Iap2LinkChannel private constructor(
     private fun runPump() {
         val engine = Iap2LinkEngine(linkConfig)
         try {
-            engine.start(wiredInitiator = initiateNegotiation, nowMillis = nowMillis())
+            val started = nowMillis()
+            engine.start(wiredInitiator = initiateNegotiation, nowMillis = started)
             while (!isClosing()) {
                 drainCommands(engine)
                 engine.advanceTime(nowMillis())
@@ -153,11 +159,10 @@ class Iap2LinkChannel private constructor(
                 if (!drainEvents(engine)) return
                 if (isClosing()) return
 
-                val next = engine.nextDeadlineMillis()
-                val waitMillis = min(
-                    RECEIVE_POLL_MILLIS,
-                    next?.let { (it - nowMillis()).coerceAtLeast(0) } ?: RECEIVE_POLL_MILLIS,
-                ).coerceAtLeast(MINIMUM_RECEIVE_POLL_MILLIS)
+                // A control reply queued by the consumer cannot wake a blocking stream read.
+                // Only USB startup needs a short poll. The tunnel shares the USB link config.
+                val now = nowMillis()
+                val waitMillis = receiveWaitMillis(wiredStartup, now - started, engine.nextDeadlineMillis()?.minus(now))
                 val received = underlying.recv(RECEIVE_CHUNK_BYTES, waitMillis)
                 if (isClosing()) return
                 when {
@@ -349,6 +354,8 @@ class Iap2LinkChannel private constructor(
     companion object {
         private const val RECEIVE_CHUNK_BYTES = 8_192
         private const val RECEIVE_POLL_MILLIS = 100L
+        private const val WIRED_STARTUP_POLL_MILLIS = 10L
+        private const val WIRED_STARTUP_POLL_WINDOW_MILLIS = 30_000L
         private const val MINIMUM_RECEIVE_POLL_MILLIS = 1L
         private const val CLOSE_JOIN_MILLIS = 1_000L
         private const val NANOS_PER_MILLISECOND = 1_000_000L
@@ -368,12 +375,19 @@ class Iap2LinkChannel private constructor(
             controlSessionVersion = 2,
         )
 
+        internal fun receiveWaitMillis(starting: Boolean, elapsedMillis: Long, untilDeadline: Long?): Long {
+            val poll = if (starting && elapsedMillis < WIRED_STARTUP_POLL_WINDOW_MILLIS) {
+                WIRED_STARTUP_POLL_MILLIS
+            } else RECEIVE_POLL_MILLIS
+            return min(poll, untilDeadline ?: poll).coerceAtLeast(MINIMUM_RECEIVE_POLL_MILLIS)
+        }
+
         /** Opens and immediately starts a wired iAP2 link, taking ownership of the supplied stream. */
         fun open(
             underlying: BlockingDuplexByteStream,
             onArtwork: (Iap2ArtworkTransfer) -> Unit = {},
         ): Iap2LinkChannel =
-            Iap2LinkChannel(underlying, WIRED_LINK_CONFIG, initiateNegotiation = true, onArtwork)
+            Iap2LinkChannel(underlying, WIRED_LINK_CONFIG, initiateNegotiation = true, onArtwork, wiredStartup = true)
                 .also { it.worker.start() }
 
         /**
