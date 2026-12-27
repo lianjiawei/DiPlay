@@ -16,8 +16,8 @@ android {
         applicationId = "cn.manstep.phonemirrorBox"
         minSdk = 25
         targetSdk = 37
-        versionCode = 89
-        versionName = "1.2.3"
+        versionCode = 90
+        versionName = "1.2.6"
     }
 
     androidResources {
